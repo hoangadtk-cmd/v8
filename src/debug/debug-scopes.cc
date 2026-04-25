@@ -1051,17 +1051,32 @@ void ScopeIterator::VisitLocalScope(const Visitor& visitor, Mode mode,
       // suspended generators. We'd need to read the arguments out from the
       // suspended generator rather than from an activation as
       // FunctionGetArguments does.
-      if (frame_inspector_ != nullptr && !closure_scope_->is_arrow_scope() &&
-          (closure_scope_->arguments() == nullptr ||
-           IsOptimizedOut(*frame_inspector_->GetExpression(
-                              closure_scope_->arguments()->index()),
-                          isolate_))) {
-        JavaScriptFrame* frame = GetFrame();
-        Handle<JSObject> arguments = Accessors::FunctionGetArguments(
-            frame, frame_inspector_->inlined_frame_index());
-        if (visitor(isolate_->factory()->arguments_string(), arguments,
-                    scope_type))
-          return;
+      if (frame_inspector_ != nullptr && !closure_scope_->is_arrow_scope()) {
+        Variable* arguments_var = closure_scope_->arguments();
+        bool needs_arguments_materialization = arguments_var == nullptr;
+        if (!needs_arguments_materialization) {
+          // Mirror the bounds validation in VisitLocals: a corrupted
+          // ScopeInfo could supply an arbitrary `index`, which (on an
+          // unoptimized frame) would otherwise turn the unchecked
+          // `CommonFrame::GetExpression` call into an out-of-bounds stack
+          // read relative to the frame pointer.
+          int index = arguments_var->index();
+          JavaScriptFrame* frame = GetFrame();
+          if (frame->is_unoptimized()) {
+            CHECK_GE(index, 0);
+            CHECK_LT(index, frame->ComputeExpressionsCount());
+          }
+          needs_arguments_materialization = IsOptimizedOut(
+              *frame_inspector_->GetExpression(index), isolate_);
+        }
+        if (needs_arguments_materialization) {
+          JavaScriptFrame* frame = GetFrame();
+          Handle<JSObject> arguments = Accessors::FunctionGetArguments(
+              frame, frame_inspector_->inlined_frame_index());
+          if (visitor(isolate_->factory()->arguments_string(), arguments,
+                      scope_type))
+            return;
+        }
       }
     }
   } else {
